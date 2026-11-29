@@ -66,7 +66,30 @@ class Database:
         return await self.users.count_documents({})
 
     async def get_all_users(self):
-        return self.users.find({})
+        # শুধু সঠিক ইউজার রেকর্ড (যাতে user_id আছে) — ব্রডকাস্ট আর KeyError খাবে না
+        return self.users.find({"user_id": {"$exists": True}})
+
+    async def fix_legacy_users(self) -> dict:
+        """
+        ✨ পুরনো ভার্সনের রেকর্ডে ইউজার আইডি `id` নামে ছিল, `user_id` নামে নয় — তাই ব্রডকাস্টে
+        KeyError: 'user_id' হতো। এটা সেগুলোকে `user_id`-এ রূপান্তর করে (বট চালুর সময় একবার চলে)।
+        দুই ধরনের রেকর্ড একসাথে থাকলে পুরনোটা মুছে ফেলে। কোনোটাই না থাকা রেকর্ড মুছে না — শুধু গুনে জানায়।
+        """
+        fixed = merged = 0
+        legacy = self.users.find({"user_id": {"$exists": False}, "id": {"$exists": True}})
+        async for d in legacy:
+            try:
+                uid = int(d["id"])
+            except Exception:
+                continue
+            if await self.users.find_one({"user_id": uid}):
+                await self.users.delete_one({"_id": d["_id"]})
+                merged += 1
+            else:
+                await self.users.update_one({"_id": d["_id"]}, {"$set": {"user_id": uid}, "$unset": {"id": ""}})
+                fixed += 1
+        unknown = await self.users.count_documents({"user_id": {"$exists": False}})
+        return {"fixed": fixed, "merged": merged, "unknown": unknown}
 
     async def delete_user(self, user_id):
         await self.users.delete_many({'user_id': int(user_id)})
