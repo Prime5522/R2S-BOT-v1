@@ -37,29 +37,34 @@ staff_filter = filters.create(_staff)
 
 
 async def users_broadcast(cur_db, user_id, message, is_pin):
+    """রিটার্ন: (সফল কিনা, স্ট্যাটাস, ব্যর্থতার কারণ)"""
     try:
         m = await message.copy(chat_id=user_id)
         if is_pin:
-            await m.pin(both_sides=True)
-        return True, "Success"
+            try:
+                await m.pin(both_sides=True)
+            except Exception as e:
+                logging.warning(f"Pin failed for {user_id}: {e}")
+        return True, "Success", None
     except FloodWait as e:
         await asyncio.sleep(e.value)
         return await users_broadcast(cur_db, user_id, message, is_pin)
     except InputUserDeactivated:
         await cur_db.delete_user(int(user_id))
         logging.info(f"{user_id} - Removed from Database, since deleted account.")
-        return False, "Deleted"
+        return False, "Deleted", "InputUserDeactivated"
     except UserIsBlocked:
         logging.info(f"{user_id} - Blocked the bot.")
         await cur_db.delete_user(user_id)
-        return False, "Blocked"
+        return False, "Blocked", "UserIsBlocked"
     except PeerIdInvalid:
-        await cur_db.delete_user(int(user_id))
+        # ⚠️ আগে এখানে ইউজারকে ডাটাবেস থেকে মুছে ফেলা হতো। কিন্তু রিস্টার্টের পর টেলিগ্রাম পিয়ার-ক্যাশ
+        # খালি থাকলেও এই এরর আসে — তাই ডিলিট না করে শুধু ব্যর্থ হিসেবে গোনা হয়।
         logging.info(f"{user_id} - PeerIdInvalid")
-        return False, "Error"
+        return False, "Error", "PeerIdInvalid"
     except Exception as e:
-        logging.error(f"Error broadcasting to {user_id}: {e}")
-        return False, "Error"
+        logging.error(f"Error broadcasting to {user_id}: {e!r}")
+        return False, "Error", f"{e.__class__.__name__}: {str(e)[:60]}"
 
 
 @Client.on_callback_query(filters.regex(r'^broadcast_cancel'), group=-1)
@@ -94,47 +99,79 @@ async def process_broadcast(bot, message, is_pin: bool):
     failed = 0
     skipped = 0
 
+    reasons = {}
+
+    def reasons_text():
+        if not reasons:
+            return ""
+        top = sorted(reasons.items(), key=lambda x: -x[1])[:4]
+        return "\n\n⚠️ <b>Failure reasons:</b>\n" + "\n".join(f"• <code>{r}</code> × {n}" for r, n in top)
+
     async with lock:
         _CANCEL[key] = False
-        async for user in users:
-            if _CANCEL.get(key):
-                _CANCEL[key] = False
-                time_taken = get_readable_time(time.time() - start_time)
-                await b_sts.edit(
-                    f"❌ Users broadcast cancelled!\nCompleted in {time_taken}\n\n"
-                    f"Total Users: <code>{total_users}</code>\n"
-                    f"Completed: <code>{done}</code>\n"
-                    f"Success: <code>{success}</code>"
-                )
-                return
-
-            uid = int(user['user_id'])
-            # ব্যান করা ইউজারকে ব্রডকাস্ট পাঠানো হয় না
-            if await cur_db.is_banned(uid):
-                skipped += 1
-                done += 1
-                continue
-
-            success_flag, sts = await users_broadcast(cur_db, uid, b_msg, is_pin)
-
-            if sts == 'Success':
-                success += 1
-            elif sts == 'Error':
-                failed += 1
-            done += 1
-
-            if done % 20 == 0:
-                btn = [[InlineKeyboardButton('CANCEL', callback_data='broadcast_cancel#users')]]
-                try:
+        try:
+            async for user in users:
+                if _CANCEL.get(key):
+                    _CANCEL[key] = False
+                    time_taken = get_readable_time(time.time() - start_time)
                     await b_sts.edit(
-                        f"📢 Users broadcast in progress...\n\n"
+                        f"❌ Users broadcast cancelled!\nCompleted in {time_taken}\n\n"
                         f"Total Users: <code>{total_users}</code>\n"
                         f"Completed: <code>{done}</code>\n"
-                        f"Success: <code>{success}</code>",
-                        reply_markup=InlineKeyboardMarkup(btn)
+                        f"Success: <code>{success}</code>"
                     )
-                except Exception:
-                    pass
+                    return
+
+                raw_uid = user.get('user_id') or user.get('id')
+                if raw_uid is None:
+                    done += 1
+                    failed += 1
+                    reasons["no user_id in DB record"] = reasons.get("no user_id in DB record", 0) + 1
+                    continue
+                uid = int(raw_uid)
+
+                # ব্যান করা ইউজারকে ব্রডকাস্ট পাঠানো হয় না
+                if await cur_db.is_banned(uid):
+                    skipped += 1
+                    done += 1
+                    continue
+
+                _, sts, reason = await users_broadcast(cur_db, uid, b_msg, is_pin)
+
+                if sts == 'Success':
+                    success += 1
+                else:
+                    failed += 1
+                    if reason:
+                        reasons[reason] = reasons.get(reason, 0) + 1
+                done += 1
+
+                if done % 20 == 0:
+                    btn = [[InlineKeyboardButton('CANCEL', callback_data='broadcast_cancel#users')]]
+                    try:
+                        await b_sts.edit(
+                            f"📢 Users broadcast in progress...\n\n"
+                            f"Total Users: <code>{total_users}</code>\n"
+                            f"Completed: <code>{done}</code>\n"
+                            f"Success: <code>{success}</code>\n"
+                            f"Failed: <code>{failed}</code>",
+                            reply_markup=InlineKeyboardMarkup(btn)
+                        )
+                    except Exception:
+                        pass
+        except Exception as e:
+            # ✨ আগে এরর হলে চুপচাপ থেমে যেত — এখন কারণ সহ জানানো হয়
+            logging.exception("Broadcast crashed")
+            try:
+                await b_sts.edit(
+                    f"❌ <b>Broadcast stopped by an error</b>\n<code>{e.__class__.__name__}: {str(e)[:150]}</code>\n\n"
+                    f"Completed: <code>{done}</code> / <code>{total_users}</code>\n"
+                    f"Success: <code>{success}</code>  Failed: <code>{failed}</code>"
+                    + reasons_text()
+                )
+            except Exception:
+                pass
+            return
 
         time_taken = get_readable_time(time.time() - start_time)
         await b_sts.edit(
@@ -144,6 +181,7 @@ async def process_broadcast(bot, message, is_pin: bool):
             f"Success: <code>{success}</code>\n"
             f"Failed: <code>{failed}</code>\n"
             f"Skipped (banned): <code>{skipped}</code>"
+            + reasons_text()
         )
 
 
