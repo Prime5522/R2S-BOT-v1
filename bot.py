@@ -1,7 +1,7 @@
 from pyrogram import Client
 from pyrogram.errors import InternalServerError
 from config import API_ID, API_HASH, BOT_TOKEN, LOG_CHANNEL, PORT, ADMINS, DB_URL, DB_NAME
-from database import mydb
+from database import mydb, db
 from session_store import (
     load_main_session_sync, save_main_session, clear_main_session,
     reset_to_token_login, SESSION_DEAD_ERRORS,
@@ -60,6 +60,14 @@ class Bot(Client):
                     raise
                 print(f"⚠️ Telegram internal error ({e.__class__.__name__}), retry {attempt}/30 in 20s...")
                 await asyncio.sleep(20)
+        # ✨ পুরনো ইউজার রেকর্ড (id → user_id) ঠিক করা — ব্রডকাস্টের KeyError এড়াতে
+        try:
+            r = await db.fix_legacy_users()
+            if r["fixed"] or r["merged"] or r["unknown"]:
+                print(f"🛠 Users DB cleanup: fixed={r['fixed']}, merged={r['merged']}, unknown={r['unknown']}")
+        except Exception as e:
+            print(f"⚠️ Users DB cleanup failed: {e}")
+
         # ✨ নতুন লগইন হলে সেশন সেভ করে রাখা হয়
         if not self._used_saved_session:
             try:
