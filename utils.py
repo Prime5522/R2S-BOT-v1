@@ -115,7 +115,7 @@ async def verify_user(bot, userid: int, token: str, owner_uid: int):
     temp.TOKENS[user.id] = {token: True}
 
     uinfo = await db.get_user(owner_uid)
-    expire_seconds = uinfo.get("verify_expire", VERIFY_EXPIRE)
+    expire_seconds = int(uinfo.get("verify_expire") or VERIFY_EXPIRE or 600)
 
     tz = pytz.timezone("Asia/Kolkata")
     expiry = datetime.now(tz) + timedelta(seconds=expire_seconds)
@@ -131,8 +131,8 @@ async def check_verification(bot, userid: int) -> bool:
     tz = pytz.timezone("Asia/Kolkata")
     now = datetime.now(tz)
 
-    current_time = time(now.hour, now.minute, now.second)
-    today = date.today()
+    current_time = now.time().replace(microsecond=0)
+    today = now.date()
     status = await get_verify_status(user.id)
 
     if not status:
@@ -294,7 +294,7 @@ async def resolve_user_ref(client, message):
         return None
 
 
-# ================= ✨ Moderator duration helpers ✨ =================
+# ================= ✨ Moderator & Premium duration helpers ✨ =================
 PERMANENT_EXPIRY = 4102444800  # ০১-০১-২১০০ — "কোনো সময়সীমা নেই" বোঝাতে
 
 
@@ -311,3 +311,63 @@ def mod_left_text(expires_at: float) -> str:
     if mod_is_permanent(expires_at):
         return "♾ Permanent"
     return f"{format_duration(max(0, expires_at - _time.time()))} left"
+
+
+def parse_premium_duration(text: str):
+    """
+    প্রিমিয়াম মেয়াদ পার্স করে → (seconds, সুন্দর লেবেল)।
+    seconds == 0 মানে Lifetime।
+    উদাহরণ: 7d, 1mo, 30, 1y, 12h, lifetime
+    """
+    arg = (text or "").strip().lower()
+    if not arg:
+        raise ValueError("empty")
+    if arg in ("lifetime", "life", "permanent", "perm", "unlimited", "forever", "0"):
+        return 0, "Lifetime"
+
+    m = re.fullmatch(r"(\d+)\s*([a-z]+)?", arg)
+    if not m:
+        raise ValueError("invalid")
+    val = int(m.group(1))
+    unit = m.group(2)
+    if val <= 0:
+        raise ValueError("non-positive")
+
+    if unit in ("s", "sec", "secs", "second", "seconds"):
+        return val, f"{val} Second{'s' if val != 1 else ''}"
+    if unit in ("m", "min", "mins", "minute", "minutes"):
+        return val * 60, f"{val} Minute{'s' if val != 1 else ''}"
+    if unit in ("h", "hr", "hrs", "hour", "hours"):
+        return val * 3600, f"{val} Hour{'s' if val != 1 else ''}"
+    if unit in ("d", "day", "days", None):
+        return val * 86400, f"{val} Day{'s' if val != 1 else ''}"
+    if unit in ("w", "wk", "wks", "week", "weeks"):
+        return val * 7 * 86400, f"{val} Week{'s' if val != 1 else ''}"
+    if unit in ("mo", "mon", "mons", "month", "months"):
+        return val * 30 * 86400, f"{val} Month{'s' if val != 1 else ''}"
+    if unit in ("y", "yr", "yrs", "year", "years"):
+        return val * 365 * 86400, f"{val} Year{'s' if val != 1 else ''}"
+    raise ValueError("unknown unit")
+
+
+def premium_left_text(expires_at: float) -> str:
+    if mod_is_permanent(float(expires_at)):
+        return "♾ Lifetime"
+    return f"{format_duration(max(0, float(expires_at) - _time.time()))} left"
+
+
+def format_contact_url(raw: str):
+    """@username বা https://t.me/... কে বৈধ URL বানায়"""
+    val = (raw or "").strip()
+    if not val:
+        return None
+    if val.startswith("@"):
+        uname = val[1:].strip()
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,31}", uname):
+            return f"https://t.me/{uname}"
+        return None
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,31}", val):
+        return f"https://t.me/{val}"
+    if re.match(r"^(https?|tg)://\S+$", val):
+        return val
+    return None
