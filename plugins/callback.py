@@ -3,11 +3,10 @@ from pyrogram import Client, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from pyrogram.errors import FloodWait
 from config import *
-from utils import get_hash
+from utils import get_hash, sc, format_duration, _admin_ids
 from Script import script
 from plugins.save_media import save_batch_media_in_channel, save_media_in_channel
 from database.clonedb import clone_db, has_clone_access
-from utils import sc, format_duration
 from plugins.send_file import DEFAULT_AUTODELETE_MSG, MIN_AUTODELETE_SECONDS, MAX_AUTODELETE_SECONDS, get_autodelete_config
 import html as _html
 from plugins.clone import (
@@ -151,27 +150,9 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.delete()
 
     elif query.data == "seeplans":
-        # 💎 "Buy Subscription" বাটন — ভেরিফিকেশন এড়ানোর প্রিমিয়াম অ্যাক্সেস সম্পর্কে
-        if getattr(client, "is_clone", False):
-            owner_ref = f"<a href='tg://user?id={client.owner_id}'>the bot owner</a>"
-        else:
-            admin_id = ADMINS[0] if isinstance(ADMINS, (list, tuple)) else ADMINS
-            owner_ref = f"<a href='tg://user?id={admin_id}'>the bot admin</a>"
-        text = (
-            "<b>💎 Premium Access</b>\n"
-            "<code>━━━━━━━━━━━━━━━━━━━━</code>\n\n"
-            "<blockquote>Skip the verification step and get your files instantly, every time.</blockquote>\n\n"
-            "✨ <b>Benefits</b>\n"
-            "• No token verification\n"
-            "• Direct file access\n"
-            "• Priority support\n\n"
-            f"📩 To get Premium, please contact {owner_ref}."
-        )
-        await send_or_edit_text(
-            query,
-            text,
-            InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close", callback_data="close_data")]]),
-        )
+        from plugins.premium import build_seeplans_content
+        text, markup = await build_seeplans_content(client)
+        await send_or_edit_text(query, text, markup)
 
     elif query.data == "about":
         # ✨ About পেজে Close-এর জায়গায় Source Code বাটন (লিংক config-এর CLONE_SOURCE_CODE_URL)
@@ -194,8 +175,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             if custom_about:
                 top_block = custom_about
             else:
-                # ✨ owner_mention ক্যাশ করা না থাকলে (পুরনো ক্লোন) লাইভ fetch করে
-                # নিজে থেকেই ঠিক করে নেয়, এবং পরের বার থেকে দ্রুত হওয়ার জন্য ক্যাশ করে রাখে
                 owner_mention = getattr(client, "owner_mention", None)
                 owner_id_val = getattr(client, "owner_id", None)
                 if not owner_mention and owner_id_val:
@@ -226,8 +205,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"╚══════════════════❍"
                 )
 
-            # ✨ এই লাইনটা ফিক্সড — ক্লোন ওনার About টেক্সট যত ইচ্ছা কাস্টমাইজ করুক,
-            # এটা সবসময় সবার নিচে থাকবে, মুছে ফেলা যাবে না।
             fixed_footer = f"\n\n✨ <b>Cʟᴏɴᴇ Fʀᴏᴍ:</b> <a href='https://t.me/{MAIN_BOT_USERNAME}'>@{MAIN_BOT_USERNAME}</a>"
             about_text = f"{top_block}{fixed_footer}"
             return await edit_caption_or_text(query, about_text, reply_markup)
@@ -243,8 +220,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await clear_pending_input(client, user_id)
         start_pic, start_pic_bytes, caption_text, reply_markup = await build_start_content(client, query.from_user.mention)
 
-        # ✨ পিকচার দেখাতে হলে সবসময় মেসেজ ডিলিট করে নতুন করে পাঠানো হয় (edit_caption
-        # শুধু ক্যাপশন বদলায়, পুরনো ছবিটাই রয়ে যায় — তাই এটা ব্যবহার করা হয় না)।
         if start_pic or start_pic_bytes:
             try:
                 await query.message.delete()
@@ -767,7 +742,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await send_or_edit_text(query, "🗑 Successfully deleted verification settings.", InlineKeyboardMarkup(btn))
 
     elif query.data.startswith("shortlink_setgs"):
-        # ✨ Shortener মেনু: ভিতরে দুটো বাটন — Link Shortener ও Token Verification
         target_uid, clone_bot_id = parse_settings_target(query.data, user_id)
         await clear_pending_input(client, user_id)
         sfx = build_suffix(target_uid, clone_bot_id)
@@ -963,7 +937,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 return await query.answer("⚠️ Access denied!", show_alert=True)
             title = f"<b>⚙️ Clone Bot Settings (@{clone_doc.get('bot_username')})</b>"
 
-        # ✨ Verify Settings ও Tutorial এখন "Set Shortener"-এর ভিতরে
         buttons = [
             [InlineKeyboardButton("📝 Caption Settings", callback_data=f"caption_setgs#{sfx}")],
             [InlineKeyboardButton("🔗 Set Shortener", callback_data=f"shortlink_setgs#{sfx}")],
@@ -972,8 +945,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
             [InlineKeyboardButton("🛡 Protect Settings", callback_data=f"update_protect_mode#{sfx}")],
             [InlineKeyboardButton("📢 Force Subscribe", callback_data=f"force_channel_setgs#{sfx}")],
             [InlineKeyboardButton("📢 Log Channel", callback_data=f"log_channel_setgs#{sfx}")],
-            [InlineKeyboardButton("📑 My Details", callback_data=f"user_details#{sfx}")],
         ]
+        if not clone_bot_id and user_id in _admin_ids():
+            admin_uid = _admin_ids()[0]
+            buttons.append([InlineKeyboardButton("💎 Premium & Plans", callback_data=f"prem_panel#{admin_uid}")])
+        buttons.append([InlineKeyboardButton("📑 My Details", callback_data=f"user_details#{sfx}")])
+
         if clone_bot_id:
             buttons.append([InlineKeyboardButton("« Back to Clone Panel", callback_data=f"manage_clone#{clone_bot_id}")])
 
