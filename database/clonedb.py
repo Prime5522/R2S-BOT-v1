@@ -193,4 +193,4 @@ class CloneDB:
         await self.clones.delete_one({"bot_id": int(bot_id)})
 
 
-clone_db = CloneDB()= CloneDB()
+clone_db = CloneDB()
