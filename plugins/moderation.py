@@ -6,9 +6,7 @@
 from types import SimpleNamespace
 
 from pyrogram import Client, filters
-from pyrogram.types import Message, CallbackQuery
-
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 from database import get_db
 from utils import is_bot_staff, resolve_user_ref, _admin_ids
@@ -136,7 +134,11 @@ async def banlist_command(client: Client, message: Message):
 
 
 # ---------------------- ✨ Access Denied warning ✨ ---------------------- #
-ADMIN_ONLY_COMMANDS = ["broadcast", "pin_broadcast", "ban", "unban", "banlist", "stats", "restart"]
+ADMIN_ONLY_COMMANDS = [
+    "broadcast", "pin_broadcast", "ban", "unban", "banlist",
+    "addpremium", "delpremium", "premiumlist",
+    "stats", "clones", "clonestatus", "restart",
+]
 
 
 async def _is_denied(_, client, message):
@@ -146,8 +148,8 @@ async def _is_denied(_, client, message):
     uid = message.from_user.id
     cmd = message.command[0].lower().split("@")[0]
     is_clone = getattr(client, "is_clone", False)
-    # /stats ও /restart শুধু মূল বটের ADMINS-এর — ক্লোন ওনার/মডারেটরও পাবে না (আগে চুপচাপ কিছুই হতো না)
-    if cmd in ("stats", "restart"):
+    # /stats, /clones, /clonestatus, /restart শুধু মূল বটের ADMINS-এর
+    if cmd in ("stats", "clones", "clonestatus", "restart"):
         return uid not in _admin_ids()
     if is_bot_staff(client, uid):
         return False
