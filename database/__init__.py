@@ -3,7 +3,17 @@ import string
 import time
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError
-from config import DB_URL, DB_NAME, AUTH_CHANNELS, VERIFY_EXPIRE, HOW_TO_VERIFY, VERIFY, VERIFIED_LOG, CLONE_DB_URL, DEFAULT_AUTO_DELETE_TIME
+from config import (
+    DB_URL,
+    DB_NAME,
+    AUTH_CHANNELS,
+    VERIFY_EXPIRE,
+    HOW_TO_VERIFY,
+    VERIFY,
+    VERIFIED_LOG,
+    CLONE_DB_URL,
+    DEFAULT_AUTO_DELETE_TIME,
+)
 import httpx
 
 client = AsyncIOMotorClient(DB_URL)
@@ -23,6 +33,23 @@ class Database:
         self.users = active_db.users
         self.files = active_db.files
         self.banned = active_db.banned
+        self.premium = active_db.premium
+        self.verify_tokens = active_db.verify_tokens
+        self._indexes_ensured = False
+
+    async def ensure_indexes(self):
+        """১০–২০ হাজার+ ইউজার হলেও কুয়েরি দ্রুত রাখতে প্রয়োজনীয় ইনডেক্স তৈরি করে"""
+        if self._indexes_ensured:
+            return
+        self._indexes_ensured = True
+        try:
+            await self.users.create_index("user_id")
+            await self.banned.create_index("user_id")
+            await self.premium.create_index("user_id")
+            await self.premium.create_index("expires_at")
+            await self.verify_tokens.create_index("created_at")
+        except Exception:
+            pass
 
     def new_user(self, user_id, name):
         return {
@@ -47,6 +74,9 @@ class Database:
             "auto_delete": True,
             "auto_delete_time": DEFAULT_AUTO_DELETE_TIME,
             "auto_delete_msg": None,
+            "premium_packages": [],
+            "premium_contact": None,
+            "premium_note": None,
             "batch_mode": False,
             "batch_status_id": None,
             "media_list": [],
@@ -55,6 +85,7 @@ class Database:
         }
 
     async def add_user(self, user_id, name):
+        await self.ensure_indexes()
         if not await self.is_user_exist(user_id):
             user = self.new_user(user_id, name)
             await self.users.insert_one(user)
@@ -75,6 +106,7 @@ class Database:
         KeyError: 'user_id' হতো। এটা সেগুলোকে `user_id`-এ রূপান্তর করে (বট চালুর সময় একবার চলে)।
         দুই ধরনের রেকর্ড একসাথে থাকলে পুরনোটা মুছে ফেলে। কোনোটাই না থাকা রেকর্ড মুছে না — শুধু গুনে জানায়।
         """
+        await self.ensure_indexes()
         fixed = merged = 0
         legacy = self.users.find({"user_id": {"$exists": False}, "id": {"$exists": True}})
         async for d in legacy:
@@ -131,6 +163,7 @@ class Database:
 
     # ================= ✨ Ban system ✨ =================
     async def ban_user(self, user_id: int, reason: str = None, by: int = None):
+        await self.ensure_indexes()
         await self.banned.update_one(
             {"user_id": int(user_id)},
             {"$set": {"user_id": int(user_id), "reason": reason, "by": by, "at": int(time.time())}},
@@ -150,11 +183,82 @@ class Database:
     async def banned_count(self) -> int:
         return await self.banned.count_documents({})
 
+    # ================= ✨ Premium system ✨ =================
+    async def add_premium(self, user_id: int, expires_at: float, added_by: int = None,
+                          plan_name: str = None, name: str = None):
+        await self.ensure_indexes()
+        await self.premium.update_one(
+            {"user_id": int(user_id)},
+            {"$set": {
+                "user_id": int(user_id),
+                "expires_at": float(expires_at),
+                "added_by": int(added_by) if added_by else None,
+                "plan_name": plan_name,
+                "name": name,
+                "updated_at": int(time.time()),
+            }},
+            upsert=True,
+        )
+
+    async def remove_premium(self, user_id: int) -> bool:
+        res = await self.premium.delete_one({"user_id": int(user_id)})
+        return res.deleted_count > 0
+
+    async def get_premium(self, user_id: int):
+        await self.ensure_indexes()
+        doc = await self.premium.find_one({"user_id": int(user_id)})
+        if not doc:
+            return None
+        if float(doc.get("expires_at", 0)) <= time.time():
+            await self.premium.delete_one({"user_id": int(user_id)})
+            return None
+        return doc
+
+    async def is_premium(self, user_id: int) -> bool:
+        return bool(await self.get_premium(user_id))
+
+    async def get_all_premium(self) -> list:
+        await self.ensure_indexes()
+        now = time.time()
+        await self.premium.delete_many({"expires_at": {"$lte": now}})
+        return await self.premium.find({"expires_at": {"$gt": now}}).sort("expires_at", 1).to_list(length=None)
+
+    async def premium_count(self) -> int:
+        await self.ensure_indexes()
+        return await self.premium.count_documents({"expires_at": {"$gt": time.time()}})
+
+    # ================= ✨ Persistent Verify Tokens ✨ =================
+    async def save_verify_token(self, user_id: int, token: str, owner_uid: int, file_id: str):
+        await self.ensure_indexes()
+        now = int(time.time())
+        await self.verify_tokens.delete_many({"created_at": {"$lt": now - 86400}})
+        await self.verify_tokens.update_one(
+            {"_id": f"{int(user_id)}:{token}"},
+            {"$set": {
+                "user_id": int(user_id),
+                "token": token,
+                "owner_uid": int(owner_uid),
+                "file_id": str(file_id),
+                "used": False,
+                "created_at": now,
+            }},
+            upsert=True,
+        )
+
+    async def consume_verify_token(self, user_id: int, token: str):
+        return await self.verify_tokens.find_one_and_update(
+            {"_id": f"{int(user_id)}:{token}", "used": False},
+            {"$set": {"used": True}},
+        )
+
     # Verification
-    async def update_verification(self, user_id, date, time):
-        status = {'date': str(date), 'time': str(time)}
+    async def update_verification(self, user_id, date, time_str):
+        uid = int(user_id)
+        if not await self.is_user_exist(uid):
+            await self.add_user(uid, "Unknown")
+        status = {'date': str(date), 'time': str(time_str)}
         await self.users.update_one(
-            {'user_id': int(user_id)},
+            {'user_id': uid},
             {'$set': {'verification_status': status}}
         )
 
@@ -176,6 +280,7 @@ class Database:
         return await self.users.count_documents({"verification_status.date": {"$ne": "1999-12-31"}})
 
     async def get_user(self, user_id: int):
+        await self.ensure_indexes()
         user = await self.users.find_one({"user_id": user_id})
         if not user:
             user = self.new_user(user_id, "Unknown")
@@ -292,7 +397,7 @@ async def drop_clone_database(bot_id: int, db_name: str):
     mongo_client = _clone_mongo_clients.get(bot_id)
     if mongo_client is None:
         mongo_client = AsyncIOMotorClient(CLONE_DB_URL)
-        
+
     try:
         await mongo_client.drop_database(db_name)
     finally:
