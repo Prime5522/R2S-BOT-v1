@@ -2,6 +2,7 @@ from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from config import MAIN_BOT_USERNAME
 from database import get_db
+from utils import _admin_ids
 
 
 @Client.on_message(filters.command("settings") & filters.private)
@@ -9,7 +10,7 @@ async def settings_command(client: Client, message: Message):
     if getattr(client, "is_clone", False):
         text = (
             "<b>⚙️ Bot Settings &amp; Customization</b>\n\n"
-            "You can manage your clone bot's settings (Start Message, Start Picture, Custom Buttons, Caption, Shortener, Verify, Force Subscribe, Log Channel, and more) from our main bot.\n\n"
+            "You can manage your clone bot's settings (Start Message, Start Picture, Custom Buttons, Caption, Shortener, Verify, Force Subscribe, Log Channel, Premium Packages, and more) from our main bot.\n\n"
             "👇 Click the button below to open the Clone Settings panel:"
         )
         buttons = [
@@ -36,8 +37,12 @@ async def settings_command(client: Client, message: Message):
         [InlineKeyboardButton("🛡 Protect Settings", callback_data=f"update_protect_mode#{user_id}")],
         [InlineKeyboardButton("📢 Force Subscribe", callback_data=f"force_channel_setgs#{user_id}")],
         [InlineKeyboardButton("📢 Log Channel", callback_data=f"log_channel_setgs#{user_id}")],
-        [InlineKeyboardButton("📑 My Details", callback_data=f"user_details#{user_id}")],
     ]
+    if user_id in _admin_ids():
+        admin_uid = _admin_ids()[0]
+        buttons.append([InlineKeyboardButton("💎 Premium & Plans", callback_data=f"prem_panel#{admin_uid}")])
+    buttons.append([InlineKeyboardButton("📑 My Details", callback_data=f"user_details#{user_id}")])
+
     await message.reply_text(
         "<b>⚙️ Settings Menu</b>\n\nSelect an option below to customize your file settings:",
         reply_markup=InlineKeyboardMarkup(buttons),
