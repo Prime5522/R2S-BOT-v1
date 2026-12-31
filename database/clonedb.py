@@ -1,3 +1,4 @@
+import re
 import time
 
 from database import mydb
@@ -68,6 +69,15 @@ class CloneDB:
 
     async def get_clone(self, bot_id: int):
         return await self.clones.find_one({"bot_id": int(bot_id)})
+
+    async def get_clone_by_username(self, username: str):
+        uname = (username or "").lstrip("@").strip()
+        if not uname:
+            return None
+        return await self.clones.find_one({"bot_username": {"$regex": f"^{re.escape(uname)}$", "$options": "i"}})
+
+    async def get_all_clones(self) -> list:
+        return await self.clones.find({}).to_list(length=None)
 
     async def get_user_clone(self, owner_id: int):
         return await self.clones.find_one({"owner_id": int(owner_id)})
@@ -183,4 +193,4 @@ class CloneDB:
         await self.clones.delete_one({"bot_id": int(bot_id)})
 
 
-clone_db = CloneDB()
+clone_db = CloneDB()= CloneDB()
