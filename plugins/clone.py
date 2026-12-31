@@ -26,10 +26,8 @@ from utils import sc, format_duration, short_duration, resolve_user_ref, parse_d
 from bot_commands import set_staff_commands, clear_staff_commands
 from plugins.send_file import MIN_AUTODELETE_SECONDS, MAX_AUTODELETE_SECONDS
 
-# Per-(bot_id, user_id) input state store — completely isolated across users
 PENDING_INPUTS: dict = {}
 
-# ✨ মূল বট ও সব ক্লোনের স্টার্ট মেসেজে একই লেবেলের বাটন — ফন্ট প্রিমিয়াম স্টাইলে
 CLONE_BTN_LABEL = sc("Create Your Own Clone")
 
 DEFAULT_CLONE_START_TXT = (
@@ -89,10 +87,6 @@ async def send_or_edit_text(
     reply_markup: InlineKeyboardMarkup = None,
     disable_web_page_preview: bool = True,
 ):
-    """
-    ✨ target হতে পারে একটা CallbackQuery (বাটনে ক্লিক করলে) অথবা সরাসরি একটা
-    Message (যেমন কোনো টেক্সট পাঠানোর পর)। দুই ক্ষেত্রেই সঠিকভাবে কাজ করবে।
-    """
     if isinstance(target, CallbackQuery):
         msg = target.message
         if msg.text:
@@ -116,7 +110,6 @@ async def send_or_edit_text(
             disable_web_page_preview=disable_web_page_preview,
         )
 
-    # target একটা সরাসরি Message (ইউজার কিছু পাঠানোর পর রিপ্লাই হিসেবে)
     return await target.reply_text(
         text=text,
         reply_markup=reply_markup,
@@ -151,9 +144,6 @@ async def build_start_content(client: Client, user_mention: str):
     if getattr(client, "is_clone", False):
         start_pic = getattr(client, "custom_start_pic", None)
         start_pic_bytes = getattr(client, "custom_start_pic_bytes", None)
-        # ✨ ওনার নিজে পিকচার সেট না করলে কোনো পিকচার দেখাবে না (মূল বটের পিকচার
-        # আর ইনহেরিট হবে না) — শুধু টেক্সট আকারে /start দেখাবে, যতক্ষণ না ওনার
-        # নিজে "Start Picture" থেকে একটা সেট করে।
         custom_txt = getattr(client, "custom_start_txt", None)
         template = custom_txt if custom_txt else DEFAULT_CLONE_START_TXT
         caption_text = format_start_text(template, user_mention, bot_mention)
@@ -209,11 +199,6 @@ async def send_start_reply_safely(
     caption_text: str,
     reply_markup: InlineKeyboardMarkup,
 ):
-    """
-    ✨ ক্লোনের নিজস্ব ক্যাশ করা file_id থাকলে সেটা দিয়ে সাথে সাথে পাঠায় (দ্রুত, আপলোড নেই)।
-    file_id না থাকলে বা অচল হলে bytes থেকে একবার আপলোড করে — আর পাওয়া নতুন file_id
-    ক্লায়েন্টে ও ডাটাবেসে (start_pic) সেভ করে রাখে, যাতে পরের /start আবার দ্রুত হয়।
-    """
     is_clone = getattr(client, "is_clone", False)
 
     if start_pic:
@@ -226,7 +211,7 @@ async def send_start_reply_safely(
             )
         except Exception:
             if is_clone:
-                client.custom_start_pic = None  # অচল ক্যাশ — bytes থেকে নতুন করে বানানো হবে
+                client.custom_start_pic = None
 
     if start_pic_bytes:
         try:
@@ -247,7 +232,7 @@ async def send_start_reply_safely(
                     pass
             return sent
         except Exception:
-            pass  # bytes দিয়েও না হলে নিচে টেক্সট হিসেবে পাঠাবে
+            pass
 
     return await reply_target.reply_text(
         text=caption_text,
@@ -285,10 +270,6 @@ def parse_custom_buttons(raw_text: str):
     return rows
 
 
-# ================= ✨ CLONE-CREATION FORCE SUBSCRIBE (main bot only) ✨ =================
-# এটা ক্লোন ওনারের নিজের fsub সেটিং থেকে আলাদা — এটা শুধু মূল বটে নতুন ক্লোন
-# তৈরি করার সময়(টোকেন জমা দেওয়ার সময়) চেক হয়, /start কে ব্লক করে না।
-
 async def _is_fsub_member(client: Client, channel_id: int, user_id: int) -> bool:
     try:
         member = await client.get_chat_member(channel_id, user_id)
@@ -296,7 +277,6 @@ async def _is_fsub_member(client: Client, channel_id: int, user_id: int) -> bool
     except UserNotParticipant:
         return False
     except Exception:
-        # চ্যানেল আইডি ভুল/বট অ্যাডমিন না থাকলে চেকটা স্কিপ করে দেয় (ইউজারকে আটকায় না)
         return True
 
 
@@ -317,10 +297,6 @@ async def _get_fsub_invite_link(client: Client, channel_id: int) -> str:
 
 async def log_clone_event(client: Client, kind: str, owner_id: int, bot_username: str,
                            bot_id: int, extra: str = ""):
-    """
-    ✨ মূল বটের LOG_CHANNEL-এ ক্লোন-ইভেন্টের সুন্দর লগ: তৈরি / ডিলিট / বট বদল।
-    বট লিংক + ওনারের বিস্তারিত থাকে। লগ না গেলেও মূল কাজ কখনো আটকায় না।
-    """
     try:
         try:
             u = await client.get_users(int(owner_id))
@@ -384,7 +360,6 @@ async def _finalize_clone_creation(client: Client, reply_target, user_id: int, t
     )
 
 
-# মডারেটরের সময়সীমা বর্ণনা (0 = স্থায়ী)
 if MODERATOR_DURATION_HOURS <= 0:
     MOD_FOR_TXT = " — <b>with no time limit</b> (until you remove them)."
 else:
@@ -412,8 +387,6 @@ async def start_creation_flow(client: Client, target, is_callback: bool):
 
 
 async def show_moderated_list(target, clones: list, is_callback: bool):
-    """যে ইউজারের নিজের ক্লোন নেই কিন্তু অন্য ক্লোনের মডারেটর — তার জন্য লিস্ট"""
-    now = time.time()
     text = "<b>👮 You are a moderator</b>\n\nYou have temporary full access to these clone bots:\n"
     buttons = []
     uid = target.from_user.id
@@ -450,10 +423,8 @@ async def send_clone_entry(client: Client, target, is_callback: bool = False):
     existing = await clone_db.get_user_clone(user_id)
 
     if existing:
-        # ✨ আগে থেকেই ক্লোন থাকলে এক্সট্রা ক্লিক ছাড়াই সরাসরি কাস্টমাইজ প্যানেলে নিয়ে যাওয়া হয়
         return await show_manage_clone_panel(target, existing, is_callback=is_callback)
 
-    # ✨ অন্য কারো ক্লোনের (মেয়াদ-থাকা) মডারেটর হলে সেই প্যানেল
     moderated = await clone_db.get_moderated_clones(user_id)
     if moderated:
         if len(moderated) == 1:
@@ -477,11 +448,11 @@ async def show_manage_clone_panel(target, clone_doc: dict, is_callback: bool = T
     bot_username = clone_doc.get("bot_username") or "Unknown"
     status = clone_doc.get("status", "active")
     status_label = "✅ Active" if status == "active" else "⛔ Inactive"
-    toggle_label = "⛔ Deactivate" if status == "active" else "✅ Activate"
 
     _, owner_settings = await _get_owner_settings(clone_doc)
     protect_on = bool(owner_settings.get("protect_content", False))
     autodel_on = bool(owner_settings.get("auto_delete", True))
+    prem_cnt = len(owner_settings.get("premium_packages") or [])
 
     text = (
         f"<b>💎 {sc('Clone Control Panel')}</b>\n"
@@ -491,7 +462,7 @@ async def show_manage_clone_panel(target, clone_doc: dict, is_callback: bool = T
         "<code>━━━━━━━━━━━━━━━━━━━━</code>\n\n"
         f"<blockquote>✨ {sc('Your clone is a fully independent bot with its own database. Tap a category below to customize every part of it.')}</blockquote>\n\n"
         f"🎨 {sc('Start Screen')}  •  📝 {sc('Caption')}  •  🔗 {sc('Shortener')}\n"
-        f"📢 {sc('Force Sub')}  •  ⏱ {sc('Auto Delete')}  •  👮 {sc('Moderators')}\n"
+        f"📢 {sc('Force Sub')}  •  ⏱ {sc('Auto Delete')}  •  💎 {sc('Premium')}  •  👮 {sc('Moderators')}\n"
         f"🛠 {sc('Clone Bot Control')}: 🔁 {sc('Restart')}  •  ⛔ {sc('Deactivate')}  •  🔄 {sc('Change Bot')}  •  🗑 {sc('Delete')}"
     )
     if not viewer_is_owner:
@@ -517,7 +488,6 @@ async def show_manage_clone_panel(target, clone_doc: dict, is_callback: bool = T
                 callback_data=f"clone_quick_protect#{bot_id}",
             ),
         ],
-        # ✨ Verify Settings ও Tutorial এখন Shortener-এর ভিতরে
         [
             InlineKeyboardButton(sc("🔗 Shortener Link"), callback_data=f"shortlink_setgs#{sfx}"),
             InlineKeyboardButton(sc("📢 Force Subscribe"), callback_data=f"force_channel_setgs#{sfx}"),
@@ -528,6 +498,7 @@ async def show_manage_clone_panel(target, clone_doc: dict, is_callback: bool = T
         ],
         [
             InlineKeyboardButton(sc(f"⏱ Auto Delete: {'ON ✅' if autodel_on else 'OFF ❌'}"), callback_data=f"autodelete_setgs#{sfx}"),
+            InlineKeyboardButton(sc(f"💎 Premium ({prem_cnt})"), callback_data=f"prem_panel#{sfx}"),
         ],
         [
             InlineKeyboardButton(sc("📊 Status"), callback_data=f"clone_status#{bot_id}"),
@@ -540,9 +511,7 @@ async def show_manage_clone_panel(target, clone_doc: dict, is_callback: bool = T
             InlineKeyboardButton(sc("📑 Full Details"), callback_data=f"clone_details#{bot_id}"),
             InlineKeyboardButton(sc("🔄 Reset All"), callback_data=f"clone_reset#{bot_id}"),
         ],
-        # ✨ Restart / Deactivate / Delete / Change Bot — সব এই এক বাটনের ভিতরে
         [InlineKeyboardButton(sc("🛠 Clone Bot Control"), callback_data=f"clone_control#{bot_id}")],
-        # Back সরাসরি Home-এ যায় (আগে "clone_card"-এ যেত যা একই প্যানেল আবার খুলত)
         [InlineKeyboardButton(sc("« Back"), callback_data="start")],
     ]
 
@@ -551,8 +520,6 @@ async def show_manage_clone_panel(target, clone_doc: dict, is_callback: bool = T
         return await send_or_edit_text(target, text, markup)
     return await target.reply_text(text, reply_markup=markup, disable_web_page_preview=True)
 
-
-# ================= ✨ BOT CONTROL ✨ =================
 
 async def show_control_view(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
@@ -584,8 +551,6 @@ async def show_control_view(target, clone_doc: dict):
     return await send_or_edit_text(target, text, InlineKeyboardMarkup(buttons))
 
 
-# ================= ✨ STORAGE CHANNEL ✨ =================
-
 async def show_storage_view(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
     owner_id = clone_doc["owner_id"]
@@ -610,10 +575,7 @@ async def show_storage_view(target, clone_doc: dict):
     return await send_or_edit_text(target, text, InlineKeyboardMarkup(buttons))
 
 
-# ================= ✨ STATUS (popup) ✨ =================
-
 async def build_status_popup(clone_doc: dict) -> str:
-    """টেলিগ্রাম অ্যালার্ট পপ-আপের সীমা ২০০ অক্ষর — তাই ছোট করে সাজানো"""
     bot_id = int(clone_doc["bot_id"])
     running = RUNNING_CLONES.get(bot_id)
     cdb = get_clone_database(bot_id, clone_doc["db_name"])
@@ -622,6 +584,7 @@ async def build_status_popup(clone_doc: dict) -> str:
     users = await cdb.total_users_count()
     links = await cdb.files.count_documents({})
     banned = await cdb.banned_count()
+    prem = await cdb.premium_count()
     mods = len(active_moderators(clone_doc))
 
     online = "🟢 Online" if running else "🔴 Offline"
@@ -633,19 +596,16 @@ async def build_status_popup(clone_doc: dict) -> str:
         f"📊 @{clone_doc.get('bot_username')}\n"
         f"{online} • {state}\n"
         f"⏱ Uptime: {uptime}\n"
-        f"👥 Users: {users}  🔗 Links: {links}\n"
-        f"🚫 Banned: {banned}  👮 Mods: {mods}\n"
-        f"🗑 Auto Delete: {ad}"
+        f"👥 Users: {users}  💎 Prem: {prem}\n"
+        f"🔗 Links: {links}  🚫 Ban: {banned}\n"
+        f"👮 Mods: {mods}  🗑 Del: {ad}"
     )
     return text[:200]
 
 
-# ================= ✨ MODERATOR PANEL ✨ =================
-
 async def show_mods_view(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
     mods = active_moderators(clone_doc)
-    now = time.time()
 
     text = (
         "<b>👮 Moderators</b>\n\n"
@@ -699,8 +659,6 @@ async def _refresh_running_mods(bot_id: int):
         running.moderators = (doc or {}).get("moderators") or []
     return running
 
-
-# ================= ✨ START APPEARANCE SUB-MENU ✨ =================
 
 async def show_appearance_menu(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
@@ -803,8 +761,6 @@ async def show_btns_view(target, clone_doc: dict):
     return await send_or_edit_text(target, text, InlineKeyboardMarkup(buttons))
 
 
-# ================= ✨ ABOUT / HELP CUSTOMIZATION ✨ =================
-
 async def show_about_view(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
     about = clone_doc.get("about_text")
@@ -853,8 +809,6 @@ async def show_help_view(target, clone_doc: dict):
     return await send_or_edit_text(target, text, InlineKeyboardMarkup(buttons))
 
 
-# ================= ✨ FILE DELIVERY BUTTONS ✨ =================
-
 async def show_filebtns_view(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
     saved_rows = clone_doc.get("file_buttons") or []
@@ -881,15 +835,15 @@ async def show_filebtns_view(target, clone_doc: dict):
     return await send_or_edit_text(target, text, InlineKeyboardMarkup(buttons))
 
 
-# ================= ✨ FULL DETAILS ✨ =================
-
 async def show_clone_details(target, clone_doc: dict):
     bot_id = clone_doc["bot_id"]
     bot_username = clone_doc.get("bot_username") or "Unknown"
     status = clone_doc.get("status", "active")
     owner_mention = clone_doc.get("owner_mention") or f"<code>{clone_doc.get('owner_id')}</code>"
 
-    _, owner_settings = await _get_owner_settings(clone_doc)
+    clone_user_db, owner_settings = await _get_owner_settings(clone_doc)
+    prem_users_cnt = await clone_user_db.premium_count()
+    prem_pkgs_cnt = len(owner_settings.get("premium_packages") or [])
 
     has_msg = clone_doc.get("start_msg")
     has_pic = bool(clone_doc.get("start_pic") or clone_doc.get("start_pic_bytes"))
@@ -911,6 +865,8 @@ async def show_clone_details(target, clone_doc: dict):
         f"• About: {'Custom ✅' if has_about else 'Default'}  |  Help: {'Custom ✅' if has_help else 'Default'}\n\n"
         f"<b>📎 File Delivery:</b>\n"
         f"• Buttons attached to every file: {file_btn_count}\n\n"
+        f"<b>💎 Premium:</b>\n"
+        f"• Packages: {prem_pkgs_cnt}  |  Active Premium Users: {prem_users_cnt}\n\n"
         f"<b>⚙️ File &amp; Bot Settings:</b>\n"
         f"• Caption: {'Custom' if owner_settings.get('custom_caption') else 'Default'}\n"
         f"• Protect Content: {'ON ✅' if owner_settings.get('protect_content') else 'OFF ❌'}\n"
@@ -924,7 +880,6 @@ async def show_clone_details(target, clone_doc: dict):
     )
     buttons = [[InlineKeyboardButton("« Back", callback_data=f"manage_clone#{bot_id}")]]
     return await send_or_edit_text(target, text, InlineKeyboardMarkup(buttons))
-
 
 @Client.on_message(filters.command("clone") & filters.private)
 async def clone_command(client: Client, message: Message):
@@ -990,7 +945,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         if not clone_doc or not has_clone_access(clone_doc, user_id):
             await query.answer("⚠️ Access denied!", show_alert=True)
             return True
-        # ✨ সেটিংস সবসময় ওনারের — মডারেটর বাটন চাপলেও ওনারের ডাটা বদলায়
         owner_id = int(clone_doc["owner_id"])
         clone_user_db = get_clone_database(bot_id, clone_doc["db_name"])
         owner_settings = await clone_user_db.get_user(owner_id)
@@ -1429,7 +1383,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
             await query.answer("⚠️ Access denied!", show_alert=True)
             return True
 
-        # লগের জন্য ডিলিটের আগেই কিছু তথ্য নিয়ে রাখা
         extra = ""
         try:
             cdb_tmp = get_clone_database(bot_id, clone_doc["db_name"])
@@ -1481,7 +1434,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         await start_creation_flow(client, query, is_callback=True)
         return True
 
-    # ---------------- ✨ Status popup ✨ ----------------
     if data.startswith("clone_status#"):
         bot_id = int(data.split("#")[1])
         clone_doc = await clone_db.get_clone(bot_id)
@@ -1491,7 +1443,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         await query.answer(await build_status_popup(clone_doc), show_alert=True)
         return True
 
-    # ---------------- ✨ Moderator panel ✨ (শুধু ওনার) ----------------
     if data.startswith("clone_mods#"):
         bot_id = int(data.split("#")[1])
         clone_doc = await clone_db.get_clone(bot_id)
@@ -1550,7 +1501,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         await show_mods_view(query, clone_doc)
         return True
 
-    # ---------------- ✨ Transfer ownership ✨ (শুধু ওনার) ----------------
     if data.startswith("clone_transfer#"):
         bot_id = int(data.split("#")[1])
         clone_doc = await clone_db.get_clone(bot_id)
@@ -1589,13 +1539,13 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         except Exception:
             pass
 
-        # ওনারের সেটিংস (ক্যাপশন, শর্টনার, ভেরিফাই, ফোর্স-সাব...) নতুন ওনারের নামে কপি
         cdb = get_clone_database(bot_id, clone_doc["db_name"])
         old_settings = await cdb.get_user(int(clone_doc["owner_id"]))
         keys = [
             "custom_caption", "shortener_api", "base_site", "verify_api", "verify_site", "verify_expire",
             "fsub_channels", "log_channel", "protect_content", "how_to_download", "verify",
             "permanent_link_mode", "auto_delete", "auto_delete_time", "auto_delete_msg",
+            "premium_packages", "premium_contact", "premium_note",
         ]
         fields = {k: old_settings[k] for k in keys if k in old_settings}
         await cdb.users.update_one(
@@ -1635,7 +1585,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         )
         return True
 
-    # ---------------- ✨ Bot Control মেনু ✨ ----------------
     if data.startswith("clone_control#"):
         bot_id = int(data.split("#")[1])
         clone_doc = await clone_db.get_clone(bot_id)
@@ -1645,7 +1594,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         await show_control_view(query, clone_doc)
         return True
 
-    # ---------------- ✨ Change Bot (শুধু ওনার) ✨ ----------------
     if data.startswith("clone_changebot#"):
         bot_id = int(data.split("#")[1])
         clone_doc = await clone_db.get_clone(bot_id)
@@ -1669,7 +1617,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         )
         return True
 
-    # ---------------- ✨ Storage channel ✨ ----------------
     if data.startswith("clone_storage#"):
         bot_id = int(data.split("#")[1])
         clone_doc = await clone_db.get_clone(bot_id)
@@ -1709,7 +1656,6 @@ async def handle_clone_callback(client: Client, query: CallbackQuery) -> bool:
         running = RUNNING_CLONES.get(bot_id)
         if running:
             running.storage_channel = None
-        # স্টোরেজ চ্যানেল ছাড়া পার্মানেন্ট লিংক চলে না — তাই বন্ধ করে দেওয়া হয়
         cdb = get_clone_database(bot_id, clone_doc["db_name"])
         await cdb.update_user_info(int(clone_doc["owner_id"]), {"permanent_link_mode": False})
         await query.answer("🗑 Storage channel removed. Permanent Link turned OFF.", show_alert=True)
@@ -1735,8 +1681,11 @@ async def clone_and_settings_input_handler(client: Client, message: Message):
 
     if message.text:
         first_word = message.text.strip().split()[0].lower().split("@")[0]
-        if first_word in ("/start", "/clone", "/settings", "/stats", "/restart", "/broadcast", "/pin_broadcast",
-                          "/batch", "/done", "/ban", "/unban", "/banlist"):
+        if first_word in (
+            "/start", "/clone", "/settings", "/stats", "/restart", "/broadcast", "/pin_broadcast",
+            "/batch", "/done", "/ban", "/unban", "/banlist",
+            "/addpremium", "/delpremium", "/premiumlist", "/myplan", "/clones", "/clonestatus",
+        ):
             PENDING_INPUTS.pop(state_key, None)
             return
 
@@ -1751,6 +1700,12 @@ async def clone_and_settings_input_handler(client: Client, message: Message):
             return
 
     action = state["action"]
+    if action.startswith("prem_"):
+        from plugins.premium import handle_premium_input
+        await handle_premium_input(client, message, state_key, state, PENDING_INPUTS)
+        await message.stop_propagation()
+        return
+
     data = state.get("data", {})
     back_cb = state.get("back_cb", "start")
     back_markup = InlineKeyboardMarkup([[InlineKeyboardButton("« Back", callback_data=back_cb)]])
@@ -1797,7 +1752,6 @@ async def clone_and_settings_input_handler(client: Client, message: Message):
 
         token = match.group(1).strip()
 
-        # ✨ ক্লোন তৈরির আগে — টোকেন জমা দেওয়ার সময় — মূল বটের চ্যানেলে জয়েন বাধ্যতামূলক
         if CLONE_CREATION_FSUB_CHANNEL:
             is_member = await _is_fsub_member(client, CLONE_CREATION_FSUB_CHANNEL, user_id)
             if not is_member:
