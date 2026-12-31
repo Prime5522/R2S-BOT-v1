@@ -224,6 +224,11 @@ async def resolve_start_payload(cur_db, raw: str):
 async def deliver_files(client: Client, message: Message, raw: str):
     cur_db = get_db(client)
     is_clone = getattr(client, "is_clone", False)
+    uid = message.from_user.id
+
+    # ✨ সরাসরি ফাইল/পার্মানেন্ট লিংক ওপেন করলেও ইউজার ডাটাবেসে সেভ নিশ্চিত করা (ভেরিফিকেশন সেভ হতে কাজে লাগে)
+    if not await cur_db.is_user_exist(uid):
+        await cur_db.add_user(uid, message.from_user.first_name or "Unknown")
 
     target = await resolve_start_payload(cur_db, raw)
     if target is None:
@@ -284,6 +289,8 @@ async def deliver_files(client: Client, message: Message, raw: str):
     # ---- মূল বট: DB_CHANNEL থেকে ----
     file_id = int(target["db_msg_id"])
     GetMessage = await client.get_messages(chat_id=DB_CHANNEL, message_ids=file_id)
+    if not GetMessage or getattr(GetMessage, "empty", False):
+        return await message.reply_text("❌ File not found or has been removed.")
 
     if GetMessage.text and all(x.isdigit() for x in GetMessage.text.split()):
         message_ids = GetMessage.text.split(" ")
